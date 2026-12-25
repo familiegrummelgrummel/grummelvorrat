@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Vorrat">
 <!-- Bei jeder Änderung hochzählen (JJJJMMTT + laufende Nummer), sonst erscheint kein Update-Hinweis -->
-<meta name="app-version" content="2026122508">
+<meta name="app-version" content="2026122510">
 <title>WG-Vorrat</title>
 
 <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.1.13/dist/index.global.js"></script>
@@ -231,7 +231,10 @@ const PLACES = [
   { name: "Vorratsschrank", color: "#c98a1b" },
   { name: "Vorratskammer",  color: "#b0563a" },
   { name: "Kaffeevorrat",   color: "#5b3a29" },
+  { name: "Süßigkeitenkiste", color: "#c2497f" },
   { name: "Tiefkühl",       color: "#6a5fc7" },
+  { name: "Bad groß",       color: "#1d8a8a" },
+  { name: "Bad klein",      color: "#6fae3f" },
   { name: "Sonstiges",      color: "#7b8a84" }
 ];
 // Reihenfolge ungefähr wie im Supermarkt. off = Kategorien von Open Food Facts, de = Wörter im Produktnamen
@@ -256,7 +259,7 @@ const GROUP_RULES = [
 const placeOf = p => PLACES.some(x => x.name === p) ? p : "Sonstiges";
 const groupOf = g => GROUPS.includes(g) ? g : "";
 const guessGroup = name => GROUP_RULES.find(r => r.de?.test(name.toLowerCase()))?.g ?? "Sonstiges";
-const guessPlace = group => ["Milchprodukte & Eier", "Fleisch & Fisch"].includes(group) ? "Kühlschrank" : "Vorratsschrank";
+const guessPlace = group => ({ "Milchprodukte & Eier": "Kühlschrank", "Fleisch & Fisch": "Kühlschrank", "Süßes & Snacks": "Süßigkeitenkiste" })[group] ?? "Vorratsschrank";
 
 /* ───────────── Helfer ───────────── */
 const $ = id => document.getElementById(id);
@@ -836,7 +839,7 @@ const stockFields = (qty, place) => `
   ${stepper("quantity", qty, "Menge")}
   <fieldset class="mt-4"><legend class="mb-1 font-semibold">Ort</legend>
     <div class="grid grid-cols-2 gap-2">${PLACES.map(p => `
-      <label class="flex h-12 items-center gap-2 rounded-2xl border-2 border-line px-3 font-medium has-checked:border-leaf has-checked:bg-leaf-soft">
+      <label class="flex min-h-12 items-center gap-1.5 rounded-2xl border-2 border-line px-2 text-left text-[15px] font-medium leading-tight has-checked:border-leaf has-checked:bg-leaf-soft">
         <input type="radio" name="place" value="${p.name}" ${p.name === place ? "checked" : ""} class="sr-only">${dot(p.name)}${p.name}</label>`).join("")}</div>
   </fieldset>${mhdField()}`;
 const productFields = ({ name = "", brand = "", group = "" }) => `
@@ -945,7 +948,7 @@ function openItem(id) {
       <h3 class="mb-2 text-lg font-bold">Verschieben</h3>
       ${it.quantity > 1 ? `<div class="mb-3">${stepper("quantity", it.quantity, "Anzahl")}</div>` : `<input type="hidden" name="quantity" value="1">`}
       <div class="grid grid-cols-2 gap-2">${PLACES.filter(p => p.name !== it.place).map(p =>
-        `<button name="to" value="${p.name}" class="flex h-14 items-center gap-2 rounded-2xl border-2 border-line px-3 font-medium active:bg-paper">${dot(p.name)}${p.name}</button>`).join("")}</div>
+        `<button name="to" value="${p.name}" class="flex h-14 items-center gap-1.5 rounded-2xl border-2 border-line px-2 text-left text-[15px] font-medium leading-tight active:bg-paper">${dot(p.name)}${p.name}</button>`).join("")}</div>
     </form>
     <form data-form="mhd" data-id="${esc(id)}" class="mt-2">${mhdField(it.expiry)}
       <button class="mt-2 h-12 w-full rounded-2xl bg-paper font-semibold active:bg-line">Datum übernehmen</button></form>
