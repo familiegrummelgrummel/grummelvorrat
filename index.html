@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Vorrat">
 <!-- Bei jeder Änderung hochzählen (JJJJMMTT + laufende Nummer), sonst erscheint kein Update-Hinweis -->
-<meta name="app-version" content="2026122505">
+<meta name="app-version" content="2026122507">
 <title>WG-Vorrat</title>
 
 <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.1.13/dist/index.global.js"></script>
@@ -40,7 +40,10 @@
   }
   button { touch-action: manipulation; user-select: none; -webkit-user-select: none; cursor: pointer; }
   button:focus-visible, input:focus-visible { outline: 3px solid #0f6b4f; outline-offset: 2px; }
-  .safe-top { padding-top: max(env(safe-area-inset-top), 12px); }
+  .safe-top { padding-top: max(env(safe-area-inset-top), 16px); }
+  /* Ab iOS 26 zeichnet das iPhone oben eine Unschärfe über die App, außer ein deckendes, fixiertes
+     Element in voller Breite liegt am oberen Rand. Der Streifen verdeckt nur den leeren Rand der Kopfzeile. */
+  #topStrip { position: fixed; top: 0; left: 0; right: 0; height: max(env(safe-area-inset-top), 16px); background-color: #eef3f1; z-index: 20; }
   .safe-bottom { padding-bottom: max(env(safe-area-inset-bottom), 8px); }
   .no-bar { scrollbar-width: none; }
   .no-bar::-webkit-scrollbar { display: none; }
@@ -61,6 +64,8 @@
 </head>
 <body class="text-ink">
 
+<div id="topStrip" aria-hidden="true"></div>
+
 <!-- ───────────── PIN-Sperre ───────────── -->
 <section id="lock" class="fixed inset-0 z-50 flex flex-col items-center justify-center bg-paper px-6 safe-top safe-bottom">
   <h1 class="text-2xl font-bold">WG-Vorrat</h1>
@@ -78,10 +83,12 @@
       <input name="email" type="email" required autocomplete="username" autocapitalize="none" spellcheck="false"
         class="mt-1 h-14 w-full rounded-2xl border border-line bg-white px-4 text-base font-normal">
     </label>
-    <label class="mt-4 block font-semibold">Passwort
-      <input name="password" type="password" required autocomplete="current-password"
-        class="mt-1 h-14 w-full rounded-2xl border border-line bg-white px-4 text-base font-normal">
-    </label>
+    <label for="loginPw" class="mt-4 block font-semibold">Passwort</label>
+    <div class="relative mt-1">
+      <input id="loginPw" name="password" type="password" required autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false"
+        class="h-14 w-full rounded-2xl border border-line bg-white pl-4 pr-28 text-base font-normal">
+      <button type="button" id="pwToggle" aria-label="Passwort anzeigen" class="absolute right-1 top-1 h-12 rounded-xl px-3 font-semibold text-leaf active:bg-paper">Anzeigen</button>
+    </div>
     <p id="loginError" role="alert" class="mt-4 min-h-6 text-alarm"></p>
     <button id="loginBtn" class="mt-2 h-14 w-full rounded-2xl bg-leaf text-lg font-semibold text-white active:opacity-80 disabled:opacity-50">Anmelden</button>
   </form>
@@ -479,8 +486,15 @@ const LOGIN_ERRORS = {
   "auth/operation-not-allowed": "Anmeldung per E-Mail/Passwort ist in der Firebase-Konsole noch nicht aktiviert.",
   "auth/configuration-not-found": "Authentication ist in der Firebase-Konsole noch nicht aktiviert."
 };
+function showPassword(on) {
+  $("loginPw").type = on ? "text" : "password";
+  $("pwToggle").textContent = on ? "Verbergen" : "Anzeigen";
+  $("pwToggle").setAttribute("aria-label", on ? "Passwort verbergen" : "Passwort anzeigen");
+}
+$("pwToggle").onclick = () => showPassword($("loginPw").type === "password");
 $("loginForm").addEventListener("submit", async e => {
   e.preventDefault();
+  showPassword(false); // beim Absenden immer wieder verbergen
   const f = e.target.elements;
   $("loginError").textContent = "";
   $("loginBtn").disabled = true;
