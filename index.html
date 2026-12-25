@@ -8,6 +8,8 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Vorrat">
+<!-- Bei jeder Änderung hochzählen (JJJJMMTT + laufende Nummer), sonst erscheint kein Update-Hinweis -->
+<meta name="app-version" content="2026122505">
 <title>WG-Vorrat</title>
 
 <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.1.13/dist/index.global.js"></script>
@@ -99,6 +101,10 @@
         Sperren
       </button>
     </div>
+    <div id="updateBox" hidden role="status" class="mt-2 flex items-center justify-between gap-3 rounded-2xl bg-leaf-soft py-2 pl-4 pr-2">
+      <span class="font-semibold">Neue Version verfügbar</span>
+      <button id="updateBtn" class="h-11 shrink-0 rounded-xl bg-leaf px-4 font-semibold text-white active:opacity-80 disabled:opacity-50">Jetzt laden</button>
+    </div>
     <div id="errorBox" hidden class="mt-2 rounded-2xl bg-white p-4">
       <p id="errorText" class="text-alarm"></p>
       <div class="mt-3 grid grid-cols-2 gap-2">
@@ -142,6 +148,9 @@
              class="h-14 min-w-0 flex-1 rounded-2xl border border-line bg-white px-4 text-base placeholder:text-soft">
       <button class="h-14 rounded-2xl bg-leaf px-6 font-semibold text-white active:opacity-80">Suchen</button>
     </form>
+    <fieldset class="mt-6"><legend class="mb-1 font-semibold">Scan-Ton auf diesem Gerät</legend>
+      <div id="tones" class="grid grid-cols-3 gap-2"></div>
+    </fieldset>
   </main>
 
   <!-- Einkaufsliste -->
@@ -537,8 +546,9 @@ function transfer(it, n, place, expiry) {
 function changeQty(id, delta) {
   const it = items.find(i => i.id === id);
   if (!it || it.quantity + delta < 0) return;
+  const left = totalOf(it.pid) + delta; // Firestore meldet die Änderung erst nach dem Schreiben zurück
   write(() => fs.updateDoc(ref(id), { quantity: fs.increment(delta) }));
-  if (delta < 0 && totalOf(it.pid) === 0 && !shopping.some(s => s.id === it.pid))
+  if (left === 0 && !shopping.some(s => s.id === it.pid))
     toast(`„${it.name}“ ist aufgebraucht`, () => addShop(products.get(it.pid)), "Auf die Liste");
 }
 function removeItem(id) {
@@ -769,8 +779,8 @@ function nextPutAway() {
 function openSheet(html, mode = null) {
   sheetMode = mode;
   $("sheetBody").innerHTML = html;
-  $("sheetBody").scrollTop = 0;
   if ($("sheet").hidden) { $("sheet").hidden = false; $("sheetBody").focus({ preventScroll: true }); }
+  $("sheetBody").scrollTop = 0; // erst nach dem Einblenden, sonst bleibt die alte Position stehen
 }
 function closeSheet(keepQueue) {
   lookupToken++;
@@ -833,23 +843,51 @@ const productHead = p => `${queueHint()}
 function openProduct(pid, { qty = 1 } = {}) {
   const p = products.get(pid);
   if (!p) return toast("Produkt nicht mehr im Katalog");
-  openSheet(`${productHead(p)}<div id="batches" class="mt-4"></div>
+  const canTake = !putAway && totalOf(pid) > 0;
+  const modeBtn = (m, label) => `<button type="button" data-mode="${m}" aria-pressed="${m === "stock"}" class="h-13 rounded-xl text-lg font-semibold text-soft aria-pressed:bg-white aria-pressed:text-leaf aria-pressed:shadow">${label}</button>`;
+  openSheet(`${productHead(p)}
+    ${canTake ? `<div id="modes" class="mt-4 grid grid-cols-2 gap-1 rounded-2xl bg-line p-1">${modeBtn("stock", "Einlagern")}${modeBtn("take", "Entnehmen")}</div>` : ""}
+    <div id="batches" class="mt-4"></div>
+    ${canTake ? `<form data-form="take" data-pid="${esc(pid)}" hidden class="mt-5">
+      ${stepper("quantity", 1, "Menge")}<div id="takeFrom"></div>
+      <p data-take-error role="alert" class="mt-2 text-alarm"></p>
+      <button class="${btn1}">Entnehmen</button></form>` : ""}
     <form data-form="stock" data-pid="${esc(pid)}" class="mt-5">${stockFields(qty, p.place)}
       <button class="${btn1}">Einlagern</button></form>
     ${putAway ? "" : `<button type="button" data-do="shop" data-pid="${esc(pid)}" class="${btn2}">Auf die Einkaufsliste</button>`}
     ${closeBtn("Fertig")}`, { type: "product", id: pid });
   renderBatches();
 }
+// Umschalten zwischen Einlagern und Entnehmen
+function setMode(m) {
+  document.querySelectorAll("[data-mode]").forEach(b => b.setAttribute("aria-pressed", b.dataset.mode === m));
+  $("sheetBody").querySelectorAll("[data-form=stock], [data-form=take]").forEach(f => f.hidden = f.dataset.form !== m);
+  $("batches").hidden = m === "take";
+}
+// Bestände eines Produkts, zuerst ablaufende oben
+const availableOf = pid => stockOf(pid).filter(i => i.quantity > 0).sort((a, b) => (a.expiry || "9").localeCompare(b.expiry || "9"));
+function renderTakeFrom(list) {
+  const el = $("takeFrom"); if (!el) return;
+  if (!list.length) { $("modes").hidden = true; return setMode("stock"); }
+  $("modes").hidden = false;
+  const chosen = el.querySelector("input:checked")?.value, sel = list.some(i => i.id === chosen) ? chosen : list[0].id;
+  el.innerHTML = `<fieldset class="mt-4"><legend class="mb-1 font-semibold">${list.length > 1 ? "Woraus?" : "Aus"}</legend><div class="grid gap-2">${list.map(i => `
+    <label class="flex min-h-14 items-center gap-2 rounded-2xl border-2 border-line px-3 py-1 has-checked:border-leaf has-checked:bg-leaf-soft">
+      <input type="radio" name="from" value="${esc(i.id)}" ${i.id === sel ? "checked" : ""} class="sr-only">${dot(i.place)}
+      <span class="min-w-0 flex-1 leading-snug"><span class="block font-medium">${i.place}</span><span class="text-sm text-soft">${mhdHtml(i.expiry)}</span></span>
+      <span class="shrink-0 font-bold tabular-nums">${i.quantity} da</span></label>`).join("")}</div></fieldset>`;
+}
 let batchSig = "";
 function renderBatches() {
   const el = $("batches"); if (!el) return;
-  const list = stockOf(sheetMode.id).filter(i => i.quantity > 0).sort((a, b) => (a.expiry || "9").localeCompare(b.expiry || "9"));
+  const list = availableOf(sheetMode.id);
   const html = list.length ? `<h3 class="mb-1 font-semibold">Im Vorrat: ${totalOf(sheetMode.id)}</h3><ul class="divide-y divide-line rounded-2xl border border-line">${list.map(i => `
     <li class="flex items-center gap-1 py-1.5 pl-3 pr-2"><button type="button" data-act="open" data-id="${esc(i.id)}" class="min-h-12 min-w-0 flex-1 text-left leading-snug"><span class="flex items-center gap-2 font-medium">${dot(i.place)}${i.place} <span class="text-soft" aria-hidden="true">›</span></span>
       <span class="text-sm text-soft">${mhdHtml(i.expiry)}</span></button>${qtyButtons(i)}</li>`).join("")}</ul>`
     : `<p class="text-soft">Zurzeit nicht im Vorrat.</p>`;
   if (html === batchSig && el.innerHTML) return;
   batchSig = html; el.innerHTML = html;
+  renderTakeFrom(list);
 }
 
 // Neues Produkt anlegen und einlagern
@@ -911,6 +949,7 @@ $("sheet").addEventListener("click", e => {
   const step = e.target.closest("[data-step]");
   if (step) { const f = step.closest("[data-stepper]").querySelector("input"); f.value = clampQty((parseInt(f.value, 10) || 1) + Number(step.dataset.step)); return; }
   if (e.target.closest("[data-act]")) return onItemAction(e);
+  const mode = e.target.closest("[data-mode]"); if (mode) return setMode(mode.dataset.mode);
   const b = e.target.closest("[data-do]"); if (!b) return;
   const { do: act, pid, id } = b.dataset;
   if (act === "close") closeSheet();
@@ -951,6 +990,16 @@ $("sheetBody").addEventListener("submit", e => {
       out.className = "mt-1 text-sm font-semibold text-alarm"; out.textContent = "Kein gültiges Datum. Bitte als TTMMJJ eingeben oder leer lassen.";
       return f.mhd.focus();
     }
+  }
+  if (kind === "take") {
+    const it = items.find(i => i.id === form.querySelector("[name=from]:checked")?.value), n = clampQty(f.quantity.value);
+    if (!it || n > it.quantity) {
+      form.querySelector("[data-take-error]").textContent = it ? `Dort ${it.quantity === 1 ? "ist" : "sind"} nur ${it.quantity} da.` : "Nichts mehr da.";
+      return;
+    }
+    closeSheet();
+    toast(`${n} × „${it.name}“ entnommen`, () => changeQty(it.id, n));
+    return changeQty(it.id, -n); // meldet „aufgebraucht“, wenn nichts mehr da ist
   }
   if (kind === "move" || kind === "mhd") {
     const it = items.find(i => i.id === form.dataset.id); if (!it) return closeSheet();
@@ -1081,7 +1130,7 @@ async function releaseCamera() {
   stream?.getTracks().forEach(t => t.stop());
   $("reader").innerHTML = "";
 }
-/* Kassen-Piep. "ambient" beachtet den Stummschalter und unterbricht laufende Musik nicht. */
+/* Scan-Töne. "ambient" beachtet den Stummschalter und unterbricht laufende Musik nicht. */
 let audio = null;
 function unlockAudio() { // iOS erlaubt Ton erst nach einer Berührung
   try {
@@ -1091,17 +1140,49 @@ function unlockAudio() { // iOS erlaubt Ton erst nach einer Berührung
   } catch {}
 }
 ["touchend", "click"].forEach(ev => document.addEventListener(ev, unlockAudio, { capture: true, passive: true }));
+// Je Ton: [Wellenform, Startfrequenz, Endfrequenz, Beginn, Dauer, Lautstärke], hart = gleichbleibend, sonst ausklingend
+const TONES = {
+  "Kasse":     { hard: true, notes: [["square", 1900, 1900, 0, .12, .25]] },
+  "Doppelt":   { hard: true, notes: [["square", 1500, 1500, 0, .07, .22], ["square", 2100, 2100, .11, .07, .22]] },
+  "Glocke":    { notes: [["sine", 1318, 1318, 0, .7, .5], ["sine", 2637, 2637, 0, .4, .2], ["sine", 3951, 3951, 0, .2, .1]] },
+  "Münze":     { notes: [["square", 988, 988, 0, .08, .2], ["square", 1319, 1319, .08, .4, .2]] },
+  "Blubb":     { notes: [["sine", 260, 900, 0, .13, .8], ["sine", 380, 1300, .13, .13, .7]] }
+};
+const RANDOM = "Zufällig";
+let toneChoice = store.get("wg_tone"), lastTone = "";
+if (toneChoice !== RANDOM && !TONES[toneChoice]) toneChoice = "Kasse";
 function beep() {
   if (audio?.state !== "running") return;
-  const osc = audio.createOscillator(), vol = audio.createGain(), t = audio.currentTime;
-  osc.type = "square"; osc.frequency.value = 1900;
-  vol.gain.setValueAtTime(0, t);
-  vol.gain.linearRampToValueAtTime(.25, t + .005);
-  vol.gain.setValueAtTime(.25, t + .11);
-  vol.gain.linearRampToValueAtTime(0, t + .125);
-  osc.connect(vol).connect(audio.destination);
-  osc.start(t); osc.stop(t + .13);
+  let name = toneChoice;
+  if (name === RANDOM) { // nie zweimal derselbe Ton hintereinander
+    const rest = Object.keys(TONES).filter(n => n !== lastTone);
+    name = rest[Math.floor(Math.random() * rest.length)];
+  }
+  lastTone = name;
+  const { hard, notes } = TONES[name], now = audio.currentTime;
+  for (const [type, from, to, at, len, level] of notes) {
+    const osc = audio.createOscillator(), vol = audio.createGain(), t = now + at;
+    osc.type = type;
+    osc.frequency.setValueAtTime(from, t);
+    if (to !== from) osc.frequency.exponentialRampToValueAtTime(to, t + len);
+    vol.gain.setValueAtTime(0, t);
+    vol.gain.linearRampToValueAtTime(level, t + .005);
+    if (hard) { vol.gain.setValueAtTime(level, t + len - .01); vol.gain.linearRampToValueAtTime(0, t + len); }
+    else vol.gain.exponentialRampToValueAtTime(.001, t + len);
+    osc.connect(vol).connect(audio.destination);
+    osc.start(t); osc.stop(t + len + .01);
+  }
 }
+$("tones").innerHTML = [...Object.keys(TONES), RANDOM].map(n => `
+  <label class="flex h-12 items-center justify-center rounded-2xl border-2 border-line bg-white font-medium has-checked:border-leaf has-checked:bg-leaf-soft">
+    <input type="radio" name="tone" value="${n}" ${n === toneChoice ? "checked" : ""} class="sr-only">${n}</label>`).join("");
+$("tones").addEventListener("change", e => { toneChoice = e.target.value; store.set("wg_tone", toneChoice); });
+// Antippen spielt den Ton vor, auch wenn er schon gewählt ist
+$("tones").addEventListener("click", e => {
+  if (!e.target.matches("input")) return;
+  unlockAudio();
+  audio?.state === "running" ? setTimeout(beep) : audio?.resume().then(beep).catch(() => {});
+});
 function onScan(text) {
   if (!$("sheet").hidden || Date.now() - lastScan < 1500) return;
   lastScan = Date.now();
@@ -1144,6 +1225,35 @@ const onViewport = () => document.documentElement.style.setProperty("--kb",
   Math.max(0, window.innerHeight - vv.height - vv.offsetTop) + "px");
 vv?.addEventListener("resize", onViewport);
 vv?.addEventListener("scroll", onViewport);
+
+/* ───────────── Update-Hinweis ───────────── */
+const APP_VERSION = Number(document.querySelector('meta[name="app-version"]').content);
+let newVersion = 0, lastCheck = 0;
+async function checkUpdate() {
+  if (document.hidden || newVersion || Date.now() - lastCheck < 60000) return;
+  lastCheck = Date.now();
+  try {
+    const r = await fetch(`${location.pathname}?check=${Date.now()}`, { cache: "no-store" });
+    const v = r.ok ? Number((await r.text()).match(/name="app-version" content="(\d+)"/)?.[1]) : 0;
+    if (v > APP_VERSION) { newVersion = v; $("updateBox").hidden = false; }
+  } catch {} // offline: beim nächsten Öffnen erneut prüfen
+}
+$("updateBtn").onclick = async () => {
+  $("updateBtn").disabled = true;
+  $("updateBtn").textContent = "Lädt …";
+  try {
+    // Noch nicht übertragene Buchungen erst abschließen, höchstens 5 Sekunden warten
+    if (db) await Promise.race([fs.waitForPendingWrites(db), new Promise(ok => setTimeout(ok, 5000))]);
+    await fetch(location.pathname + location.search, { cache: "reload" }); // Zwischenspeicher dieser Adresse erneuern
+  } catch {}
+  // Hat das Neuladen schon einmal nicht geholfen, eine frische Adresse benutzen
+  let tried = null;
+  try { tried = sessionStorage.getItem("wg_update"); sessionStorage.setItem("wg_update", newVersion); } catch {}
+  if (tried === String(newVersion)) location.replace(`${location.pathname}?v=${newVersion}`);
+  else location.reload();
+};
+document.addEventListener("visibilitychange", checkUpdate);
+checkUpdate();
 
 /* ───────────── Start ───────────── */
 drawDots();
