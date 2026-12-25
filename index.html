@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Vorrat">
 <!-- Bei jeder Änderung hochzählen (JJJJMMTT + laufende Nummer), sonst erscheint kein Update-Hinweis -->
-<meta name="app-version" content="2026122507">
+<meta name="app-version" content="2026122508">
 <title>WG-Vorrat</title>
 
 <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.1.13/dist/index.global.js"></script>
@@ -148,6 +148,7 @@
         <p id="camText">Kamera startet …</p>
         <button id="camRetry" hidden class="h-12 rounded-xl bg-white px-6 font-semibold text-ink">Kamera starten</button>
       </div>
+      <button id="scanCancel" class="absolute bottom-3 h-12 rounded-full bg-white px-6 font-semibold text-ink active:bg-line">Abbrechen</button>
     </div>
     <p class="mt-3 text-center text-soft">Barcode in den Rahmen halten, etwa 15–20 cm Abstand.</p>
     <form id="codeForm" class="mt-5 flex gap-2">
@@ -201,7 +202,7 @@
 <!-- ───────────── Bottom-Sheet ───────────── -->
 <div id="sheet" hidden class="fixed inset-0 z-30 flex items-end justify-center bg-ink/40">
   <div id="sheetBody" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" tabindex="-1"
-       class="rise safe-bottom max-h-[94%] w-full max-w-xl overflow-y-auto overscroll-contain rounded-t-3xl bg-white px-5 pt-6 outline-none"></div>
+       class="rise safe-bottom max-h-[94%] w-full max-w-xl overflow-y-auto overscroll-contain rounded-t-3xl bg-white px-5 outline-none"></div>
 </div>
 
 <!-- ───────────── Hinweis ───────────── -->
@@ -229,6 +230,7 @@ const PLACES = [
   { name: "Kühlschrank",    color: "#2f7fc1" },
   { name: "Vorratsschrank", color: "#c98a1b" },
   { name: "Vorratskammer",  color: "#b0563a" },
+  { name: "Kaffeevorrat",   color: "#5b3a29" },
   { name: "Tiefkühl",       color: "#6a5fc7" },
   { name: "Sonstiges",      color: "#7b8a84" }
 ];
@@ -792,7 +794,9 @@ function nextPutAway() {
 /* ───────────── Bottom-Sheet ───────────── */
 function openSheet(html, mode = null) {
   sheetMode = mode;
-  $("sheetBody").innerHTML = html;
+  // Kopfzeile bleibt beim Scrollen stehen, damit Abbrechen immer erreichbar ist
+  $("sheetBody").innerHTML = `<div class="sticky top-0 z-10 -mx-5 flex justify-end bg-white px-3 pt-2">
+    <button type="button" data-do="close" class="h-11 rounded-xl px-3 font-semibold text-leaf active:bg-paper">${mode?.type === "item" ? "Schließen" : "Abbrechen"}</button></div>${html}`;
   if ($("sheet").hidden) { $("sheet").hidden = false; $("sheetBody").focus({ preventScroll: true }); }
   $("sheetBody").scrollTop = 0; // erst nach dem Einblenden, sonst bleibt die alte Position stehen
 }
@@ -869,7 +873,7 @@ function openProduct(pid, { qty = 1 } = {}) {
     <form data-form="stock" data-pid="${esc(pid)}" class="mt-5">${stockFields(qty, p.place)}
       <button class="${btn1}">Einlagern</button></form>
     ${putAway ? "" : `<button type="button" data-do="shop" data-pid="${esc(pid)}" class="${btn2}">Auf die Einkaufsliste</button>`}
-    ${closeBtn("Fertig")}`, { type: "product", id: pid });
+    ${closeBtn("Abbrechen")}`, { type: "product", id: pid });
   renderBatches();
 }
 // Umschalten zwischen Einlagern und Entnehmen
@@ -947,7 +951,7 @@ function openItem(id) {
       <button class="mt-2 h-12 w-full rounded-2xl bg-paper font-semibold active:bg-line">Datum übernehmen</button></form>
     <button type="button" data-do="shop" data-pid="${esc(it.pid)}" class="${btn2}">Auf die Einkaufsliste</button>
     <button type="button" data-do="delete" data-id="${esc(id)}" class="${btn2} text-alarm">Löschen</button>
-    ${closeBtn("Fertig")}`, { type: "item", id });
+    ${closeBtn("Schließen")}`, { type: "item", id });
   renderItemLive();
 }
 function renderItemLive() {
@@ -1063,7 +1067,7 @@ async function fetchProduct(code) {
     const brand = (p.brands || "").split(",")[0].trim().slice(0, 80);
     const tags = (p.categories_tags || []).filter(t => t !== "en:plant-based-foods-and-beverages").join(" ");
     const group = GROUP_RULES.find(r => r.off?.test(tags))?.g ?? (name ? guessGroup(name) : "");
-    return { name, brand, group, place: /frozen/.test(tags) ? "Tiefkühl" : guessPlace(group) };
+    return { name, brand, group, place: /frozen/.test(tags) ? "Tiefkühl" : /coffees/.test(tags) ? "Kaffeevorrat" : guessPlace(group) };
   } finally { clearTimeout(timer); }
 }
 const findByCode = code => products.get("bc_" + code) ?? [...products.values()].find(p => p.barcode === code);
@@ -1216,7 +1220,10 @@ $("camRetry").onclick = syncCamera;
 document.addEventListener("visibilitychange", syncCamera);
 
 /* ───────────── Tabs ───────────── */
+let tabBeforeScan = "stock";
+$("scanCancel").onclick = () => showTab(tabBeforeScan);
 function showTab(t) {
+  if (t === "scan" && tab !== "scan") tabBeforeScan = tab;
   tab = t;
   $("viewStock").hidden = t !== "stock";
   $("viewScan").hidden = t !== "scan";
